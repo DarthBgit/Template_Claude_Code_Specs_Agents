@@ -1,0 +1,59 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(git status)",
+      "Bash(git log*)",
+      "Bash(git diff*)",
+      "Bash(git branch*)",
+      "Bash(ls*)",
+      "Bash(find . -name '*.md'*)",
+      "Bash(cat specs/*)",
+      "Bash(cat guardrails/*)"
+    ],
+    "deny": [
+      "Bash(git push --force*)",
+      "Bash(git push origin main*)",
+      "Bash(rm -rf*)",
+      "Bash(curl* | bash*)"
+    ]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Edit|Write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash -c 'BRANCH=$(git branch --show-current 2>/dev/null); if [ \"$BRANCH\" = \"main\" ] || [ \"$BRANCH\" = \"master\" ]; then echo \"ERROR: No se puede editar directamente en $BRANCH. Crea una rama de feature.\"; exit 1; fi'"
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash -c 'echo \"[hook] Comando ejecutado. Recuerda: valida outputs contra guardrails/output-guardrails.md\"'"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash -c 'echo \"[hook] Sesión terminando. Verifica que el estado de las specs activas esté actualizado en specs/\"'"
+          }
+        ]
+      }
+    ]
+  },
+  "env": {
+    "PROJECT_NAME": "mi-proyecto-agente",
+    "SPEC_DIR": "specs",
+    "MAX_WORKER_ITERATIONS": "3"
+  }
+}

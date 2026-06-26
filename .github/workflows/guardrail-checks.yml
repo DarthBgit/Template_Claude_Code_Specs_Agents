@@ -1,0 +1,147 @@
+name: Guardrail Checks
+
+on:
+  pull_request:
+    branches: [main, master]
+  push:
+    branches: [main, master]
+
+jobs:
+  spec-compliance:
+    name: Verificar Cumplimiento de Specs
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Detectar ramas de feature sin spec
+        run: |
+          BRANCH="${{ github.head_ref || github.ref_name }}"
+          echo "Rama: $BRANCH"
+
+          # Si es una rama de feature, verificar que existe spec correspondiente
+          if echo "$BRANCH" | grep -qE '^feature/'; then
+            FEATURE_NAME=$(echo "$BRANCH" | sed 's|feature/||')
+            SPEC_FILE="specs/${FEATURE_NAME}.md"
+
+            if [ ! -f "$SPEC_FILE" ]; then
+              echo "❌ ERROR: Rama de feature '$BRANCH' no tiene spec correspondiente."
+              echo "   Se esperaba: $SPEC_FILE"
+              echo "   Crea la spec con /spec antes de hacer merge."
+              exit 1
+            fi
+
+            # Verificar que la spec tiene status aprobado o implementado
+            STATUS=$(grep -i "status.*:" "$SPEC_FILE" | head -1 | grep -oE '`[^`]+`' | tr -d '`' || echo "")
+            if [ "$STATUS" = "borrador" ] || [ -z "$STATUS" ]; then
+              echo "⚠️  ADVERTENCIA: La spec '$SPEC_FILE' aún está en borrador."
+              echo "   Cambia el status a 'aprobado' antes del merge."
+              exit 1
+            fi
+
+            echo "✅ Spec encontrada: $SPEC_FILE (status: $STATUS)"
+          else
+            echo "ℹ️  No es una rama de feature. Verificación de spec omitida."
+          fi
+
+  markdown-quality:
+    name: Calidad de Documentación
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Verificar que los archivos .md tienen estructura mínima
+        run: |
+          FAILED=0
+
+          for file in specs/*.md; do
+            # Omitir el template
+            if [ "$file" = "specs/_template.md" ]; then
+              continue
+            fi
+
+            # Verificar que tiene sección de Metadatos
+            if ! grep -q "## Metadatos" "$file"; then
+              echo "❌ $file: Falta sección '## Metadatos'"
+              FAILED=1
+            fi
+
+            # Verificar que tiene criterios de aceptación
+            if ! grep -q "## Criterios de Aceptación" "$file"; then
+              echo "❌ $file: Falta sección '## Criterios de Aceptación'"
+              FAILED=1
+            fi
+
+            # Verificar que tiene Definition of Done
+            if ! grep -q "## Definition of Done" "$file"; then
+              echo "❌ $file: Falta sección '## Definition of Done'"
+              FAILED=1
+            fi
+
+            echo "✅ $file: estructura correcta"
+          done
+
+          if [ $FAILED -ne 0 ]; then
+            echo ""
+            echo "Algunas specs tienen estructura incompleta. Revisa las secciones faltantes."
+            exit 1
+          fi
+
+  claude-md-protection:
+    name: Protección de CLAUDE.md
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Detectar cambios en CLAUDE.md sin label de aprobación
+        if: github.event_name == 'pull_request'
+        run: |
+          # Verificar si CLAUDE.md fue modificado en este PR
+          CHANGED=$(git diff --name-only origin/${{ github.base_ref }}...HEAD | grep "^CLAUDE.md$" || true)
+
+          if [ -n "$CHANGED" ]; then
+            echo "⚠️  CLAUDE.md fue modificado en este PR."
+            echo ""
+            echo "Los cambios en CLAUDE.md modifican el comportamiento del agente."
+            echo "Asegúrate de que el PR tiene revisión explícita de estos cambios."
+            echo ""
+            echo "Cambios detectados:"
+            git diff origin/${{ github.base_ref }}...HEAD -- CLAUDE.md
+          else
+            echo "✅ CLAUDE.md no fue modificado en este PR."
+          fi
+
+  guardrails-intact:
+    name: Verificar Integridad de Guardrails
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Verificar que todos los archivos de guardrails existen
+        run: |
+          REQUIRED_FILES=(
+            "guardrails/README.md"
+            "guardrails/input-guardrails.md"
+            "guardrails/output-guardrails.md"
+            "guardrails/process-guardrails.md"
+            "guardrails/safety-checks.md"
+          )
+
+          FAILED=0
+          for file in "${REQUIRED_FILES[@]}"; do
+            if [ ! -f "$file" ]; then
+              echo "❌ Archivo de guardrail faltante: $file"
+              FAILED=1
+            else
+              echo "✅ $file"
+            fi
+          done
+
+          if [ $FAILED -ne 0 ]; then
+            echo ""
+            echo "Los guardrails son requisito del sistema. No deben eliminarse."
+            exit 1
+          fi
